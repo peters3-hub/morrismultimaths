@@ -1590,6 +1590,8 @@ let voiceTapOnly = false;                     // hands-free restart refused here
 const WAIT_MS    = 6000;                      // long enough to be a permission prompt
 const engineBusy = ms => { voice.freeAt = Math.max(voice.freeAt, Date.now() + (ms == null ? ENGINE_GAP : ms)); };
 let micGranted = false;                       // has this microphone ever actually opened?
+let micDenied  = false;                       // the student said no, or there is no microphone
+let micSettling = null;                       // the permission question, while it is open
 let primed = false;
 /* Both of these have to happen inside a real tap, and the tap that gets someone
    into the app is the last one before a question is asked.
@@ -1609,14 +1611,58 @@ function primeAudio(){
       speechSynthesis.speak(u);
     }
   } catch(e){}
-  if(SR && isSecure && navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
-    try {
-      navigator.mediaDevices.getUserMedia({ audio:true }).then(st => {
+  if(!(SR && isSecure && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
+  let settle;
+  /* Nothing is read out until this settles, so it cannot wait forever: a prompt
+     nobody answers must not leave a child looking at a silent page. */
+  micSettling = new Promise(res => { settle = res; });
+  const done = fn => { if(micSettling){ micSettling = null; fn && fn(); settle(); } };
+  const giveUp = setTimeout(() => done(null), 20000);
+  try {
+    navigator.mediaDevices.getUserMedia({ audio:true }).then(st => {
+      clearTimeout(giveUp);
+      done(() => {
         st.getTracks().forEach(t => t.stop());        // the permission was the point
-        engineBusy(300);                              // let the capture device settle
-      }, () => {});
-    } catch(e){}
-  }
+        engineBusy(400);                              // let the capture device settle
+      });
+    }, err => {
+      clearTimeout(giveUp);
+      /* Only a refusal means no voice. A missing or busy capture device is a
+         different thing, and recognition may still work — so get out of its way
+         and let it report its own trouble rather than switching voice off on a
+         guess. */
+      const name = (err && (err.name || err.message)) || "";
+      const refused = /NotAllowed|Security|PermissionDenied/i.test(name);
+      done(() => { if(refused) micDenied = true; });
+    });
+  } catch(e){ clearTimeout(giveUp); done(null); }
+}
+/* The order matters, and it is the order a person would use: ask for the
+   microphone, wait for the answer, read the question out, then listen. Reading
+   the question over the top of the browser's own permission prompt means the
+   student misses the question and then answers into a microphone that is not
+   open yet — which is exactly what it looked like. */
+function askQuestion(text, go){
+  const read = () => { P().prefs.speak ? speak(text, go) : go(); };
+  if(!micSettling) return read();
+  setVoiceChip("", "Waiting for microphone permission…");
+  const t = $("transcript");
+  if(t) t.innerHTML = "Click <b>Allow</b> to answer out loud. The question will be read out once you do.";
+  micSettling.then(() => {
+    if(!play.awaiting) return;
+    if(t) t.textContent = "";
+    if(micDenied){
+      /* Say so once, open the keypad, and still read the question and run the
+         clock: a refused microphone is not a reason to stop the lesson. */
+      setVoiceChip("error", "Microphone blocked — the keypad still works");
+      $("keypadWrap") && $("keypadWrap").classList.add("open");
+      if(t) t.textContent = "Microphone blocked. Use the keypad, or allow it from the icon in the address bar.";
+    } else {
+      const v = browserVoiceVerdict();
+      setVoiceChip(v.ok ? "ready" : "error", v.msg);
+    }
+    read();
+  }, read);
 }
 function setVoiceChip(state, text){
   [["voiceDot","voiceStatus"],["authDot","authVoice"]].forEach(([d,s]) => {
@@ -2349,7 +2395,7 @@ const play = {
     this.noSpeechTries = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => play.beginListening();
-    P().prefs.speak ? speak(spokenQuestion(this.q), go) : go();
+    askQuestion(spokenQuestion(this.q), go);
   },
   /* ---------- practice ---------- */
   newQuestion(){
@@ -2365,7 +2411,7 @@ const play = {
     this.noSpeechTries = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => play.beginListening();
-    P().prefs.speak ? speak(spokenQuestion(this.q), go) : go();
+    askQuestion(spokenQuestion(this.q), go);
   },
   /* ---------- test ---------- */
   async startTest(){
@@ -2411,7 +2457,7 @@ const play = {
       startTimer(cfg().testSeconds, () => play.timeout());
       play.beginListening();
     };
-    P().prefs.speak ? speak(spokenQuestion(this.q), go) : go();
+    askQuestion(spokenQuestion(this.q), go);
   },
   timeout(){
     if(!this.awaiting) return;
@@ -2423,7 +2469,7 @@ const play = {
   },
   /* Called once a question is on screen. */
   beginListening(){
-    if(!this.awaiting || !P().prefs.autoListen) return;
+    if(!this.awaiting || !P().prefs.autoListen || micDenied) return;
     if(voiceTapOnly){ this.needTap(); return; }
     this.listen(false);
   },
@@ -3485,7 +3531,7 @@ window.MMM = {
   testLock, formatWait, browserVoiceVerdict, curfewState, curfewNow, zonedMinutes, sydneyMinutes,
   sydneyOffsetHours, hourLabel, checkCurfew, curfewAppliesTo, pinExpired, pinDaysLeft, pinAgeDays, applyNewPin, pinReused, validName, studentNameTaken, teacherNameTaken, levelOfTable,
   startListening, stopListening, voice, tapOnly: () => voiceTapOnly, ENGINE_GAP, primeAudio,
-  micGranted: () => micGranted,
+  micGranted: () => micGranted, micDenied: () => micDenied, micWaiting: () => !!micSettling, askQuestion,
   session: () => session, db: () => Store.db, play, timer
 };
 window.TTQ = window.MMM;                      // old name, kept so existing bookmarks keep working

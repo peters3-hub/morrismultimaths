@@ -164,15 +164,31 @@ any *other* browser that starts listening and silently returns nothing.
 
 ### Getting the microphone open, hands free
 
-A student should never have to press anything to answer. Three things were
-stopping that, and all three are the browser rather than the app:
+A student should never have to press anything to answer. The first question
+follows a fixed order, and it is the order a person would use:
 
-- **Chrome's permission prompt holds recognition at the starting line.** Nothing
-  happens — no audio, no error — until somebody clicks Allow. So the app now
-  asks for the microphone *in the tap that opens it*, before any question is
-  asked, and it will not tear down a session that has never had the microphone
-  open: that session starts working the moment Allow is clicked. The same tap
-  unlocks speech output, which Chrome also refuses until the page is touched.
+1. The page loads and the question appears on screen.
+2. The browser asks for the microphone. **Nothing else happens until that is
+   answered** — not the question being read out, not listening.
+3. The question is read aloud.
+4. The microphone opens and listens for the answer.
+
+Step 2 is the one that was missing. Reading the question over the top of the
+browser's own permission prompt means the student misses the question and then
+answers into a microphone that is not open yet, and Chrome reports nothing at
+all while its prompt is up — no audio, no error. So the app asks for the
+microphone *in the tap that opens it*, holds the question until that is settled,
+and will not tear down a recognition session that has never had the microphone
+open. The same tap unlocks speech output, which Chrome refuses until the page
+has been interacted with. Identical on Safari and Chrome.
+
+If the microphone is **refused**, the question is still read, the clock still
+runs in a test, and the keypad opens with a line saying why. If there simply
+*is* no microphone — a desktop with none fitted, or one already in use — that is
+treated as a different thing from a refusal, and recognition is still given its
+chance to work.
+
+Two more browser habits that made voice feel broken:
 - **Chrome waits for silence before calling an answer final.** To a child that
   is being ignored. Once a spoken answer parses as a number and nothing changes
   for 700ms, the app takes it.
@@ -201,7 +217,10 @@ question — a tap is user activation, which iOS always honours. The status chip
 says so, the button pulses, and nobody is told their browser is broken, because
 it isn't.
 
-`voicerepeat.mjs` holds all of this in place. It runs the real app against six
+`sequence.mjs` pins the order down: it stubs the microphone prompt, the voice
+and the recogniser, records everything the app asks them to do in one list, and
+requires that list to read `ask-mic, allow, read-question, listen` — on a Safari
+user agent and a Chrome one. `voicerepeat.mjs` holds the rest in place. It runs the real app against six
 fake engines — one that behaves, one that hangs behind a permission prompt, one
 that never finalises what it heard, one that gives up on silence, one that needs
 400ms between sessions, and one that will only start from inside a tap — and
