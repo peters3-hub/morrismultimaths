@@ -183,7 +183,9 @@ Open your domain on a phone and on a laptop, in **Chrome or Safari**:
 - [ ] The address bar shows a padlock (HTTPS is working)
 - [ ] You see **"Welcome to Morris Multi Maths"** with two buttons
 - [ ] Tap **Practise on this device**, type a name, and a question appears
-- [ ] Tap the microphone, allow access when asked, and say an answer
+- [ ] The browser asks for the microphone at that point — click **Allow**
+- [ ] The question is read out, "Listening" appears, and you can just say the
+      answer without pressing anything
 - [ ] Close the tab, reopen the site — it goes straight back to practice
 
 If the microphone does nothing, check you are not in Edge or Firefox. Neither

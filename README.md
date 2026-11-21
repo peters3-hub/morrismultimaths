@@ -162,6 +162,29 @@ any *other* browser that starts listening and silently returns nothing.
 
 **Recommendation: standardise the class on Chrome, or Safari on iPads.**
 
+### Getting the microphone open, hands free
+
+A student should never have to press anything to answer. Three things were
+stopping that, and all three are the browser rather than the app:
+
+- **Chrome's permission prompt holds recognition at the starting line.** Nothing
+  happens — no audio, no error — until somebody clicks Allow. So the app now
+  asks for the microphone *in the tap that opens it*, before any question is
+  asked, and it will not tear down a session that has never had the microphone
+  open: that session starts working the moment Allow is clicked. The same tap
+  unlocks speech output, which Chrome also refuses until the page is touched.
+- **Chrome waits for silence before calling an answer final.** To a child that
+  is being ignored. Once a spoken answer parses as a number and nothing changes
+  for 700ms, the app takes it.
+- **Chrome gives up after a few seconds of quiet** with a `no-speech` error. The
+  student has not gone anywhere — they are still reading the question — so the
+  microphone is picked straight back up, up to three times, rather than waiting
+  to be asked.
+
+The app also says *"Listening — say your answer"* the moment the microphone is
+actually open, because anything said before that point is not recorded, and an
+answer that has to be repeated feels like a broken app.
+
 ### Answering question after question on an iPhone or iPad
 
 Apple releases the microphone lazily. Start a new recognition the instant the
@@ -178,10 +201,12 @@ question — a tap is user activation, which iOS always honours. The status chip
 says so, the button pulses, and nobody is told their browser is broken, because
 it isn't.
 
-`voicerepeat.mjs` holds this behaviour in place: it runs the real app against
-three fake engines — one that behaves, one that needs 400ms between sessions,
-and one that will only start from inside a tap — and requires three answers in a
-row from the first two and an honest tap prompt from the third.
+`voicerepeat.mjs` holds all of this in place. It runs the real app against six
+fake engines — one that behaves, one that hangs behind a permission prompt, one
+that never finalises what it heard, one that gives up on silence, one that needs
+400ms between sessions, and one that will only start from inside a tap — and
+requires an answer with nothing pressed from the first four, three answers in a
+row from the fifth, and an honest tap prompt from the last.
 
 Two more things worth knowing:
 

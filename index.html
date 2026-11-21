@@ -1587,7 +1587,37 @@ const voice = { rec:null, active:false, target:null, gotResult:false, gotError:f
 const ENGINE_GAP = isIOS ? 450 : 80;          // ms to let the audio session unwind
 const DEAD_MS    = 1500;                      // no audio by now: the mic never opened
 let voiceTapOnly = false;                     // hands-free restart refused here
+const WAIT_MS    = 6000;                      // long enough to be a permission prompt
 const engineBusy = ms => { voice.freeAt = Math.max(voice.freeAt, Date.now() + (ms == null ? ENGINE_GAP : ms)); };
+let micGranted = false;                       // has this microphone ever actually opened?
+let primed = false;
+/* Both of these have to happen inside a real tap, and the tap that gets someone
+   into the app is the last one before a question is asked.
+
+   Chrome will not speak until the page has been interacted with, and it holds
+   recognition at the starting line while its microphone prompt is on screen —
+   which is why the first question looked dead and the student had to press
+   "New question" to get going. Asking for the microphone up front turns that
+   into one prompt at the door, answered before any question is asked. */
+function primeAudio(){
+  if(primed) return;
+  primed = true;
+  try {
+    if("speechSynthesis" in window){
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      speechSynthesis.speak(u);
+    }
+  } catch(e){}
+  if(SR && isSecure && navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
+    try {
+      navigator.mediaDevices.getUserMedia({ audio:true }).then(st => {
+        st.getTracks().forEach(t => t.stop());        // the permission was the point
+        engineBusy(300);                              // let the capture device settle
+      }, () => {});
+    } catch(e){}
+  }
+}
 function setVoiceChip(state, text){
   [["voiceDot","voiceStatus"],["authDot","authVoice"]].forEach(([d,s]) => {
     const dot = document.getElementById(d), lab = document.getElementById(s);
@@ -1626,7 +1656,16 @@ function openSession(){
   r.continuous = false; r.interimResults = true; r.maxAlternatives = 6;
   /* The microphone being open is the only proof the session is real: a dead one
      fires none of these. */
-  const alive = () => { voice.sawAudio = true; clearTimeout(voice.watchdog); };
+  const alive = () => {
+    const first = !voice.sawAudio;
+    voice.sawAudio = true; micGranted = true;
+    clearTimeout(voice.watchdog);
+    $("micBtn") && $("micBtn").classList.remove("await-tap");
+    /* Say when the microphone is actually open. Children answer the moment they
+       see the question, and anything said before this point is simply not
+       recorded — which feels like being ignored and having to repeat yourself. */
+    if(first) handlers.onLive && handlers.onLive();
+  };
   r.onstart = () => setVoiceChip("listening", "Listening in Australian English…");
   r.onaudiostart = alive; r.onsoundstart = alive; r.onspeechstart = alive;
   r.onresult = ev => {
@@ -1664,19 +1703,33 @@ function openSession(){
   catch(e){ voice.active = false; engineBusy(600); retryOrTap(); return; }
   voice.watchdog = setTimeout(() => {
     if(voice.rec !== r || voice.sawAudio || voice.gotResult || voice.gotError) return;
+    if(!micGranted){
+      /* This microphone has never opened, so the likeliest reason nothing is
+         happening is the browser's own permission prompt — not a dead engine.
+         Leave the session running: it starts working the moment Allow is
+         clicked. Just tell the student what to look for. */
+      handlers.onWaiting && handlers.onWaiting();
+      return;
+    }
     detach(r); try { r.abort(); } catch(e){}
     voice.active = false; engineBusy(700);
     retryOrTap();
-  }, DEAD_MS);
+  }, micGranted ? DEAD_MS : WAIT_MS);
 }
 /* One silent session can be timing. Two means hands-free is not going to work on
    this device, so stop pretending it will and ask for a tap. */
 function retryOrTap(){
   const h = voice.target;
-  if(h && voice.attempt < 2){ engineBusy(900); queueSession(); return; }   // longer gap this time
+  if(h && voice.attempt < (isIOS ? 2 : 3)){
+    engineBusy(isIOS ? 900 : 400);                  // longer gap each time
+    queueSession();
+    return;
+  }
   voice.rec = null; voice.target = null; voice.active = false;
   if(!voiceDeclaredBroken) setVoiceChip("ready", langLabel() + " voice recognition ready");
-  h && h.onDead && h.onDead();
+  /* Only Apple devices get told to tap from here on. On a laptop a dead session
+     is a hiccup, not a rule, so the next question starts listening as usual. */
+  h && h.onDead && h.onDead(isIOS);
 }
 function stopListening(){
   clearTimeout(voice.pending); clearTimeout(voice.watchdog);
@@ -2217,7 +2270,7 @@ const play = {
   mode:"practice", q:null, awaiting:false, test:null,
   sCorrect:0, sTotal:0, run:0, advanceSeq:0,
   singleTable:5, singleOrder:"shuffle", singleQueue:[], singlePass:{}, singlePasses:0,
-  graceUntil:0,
+  graceUntil:0, noSpeechTries:0, earlyT:null,
 
   enter(){
     this.mode = "practice"; this.test = null;
@@ -2293,6 +2346,7 @@ const play = {
     $("transcript").textContent = "";
     $("micBtn").disabled = false;
     $("micBtn").classList.remove("listening","err","await-tap");
+    this.noSpeechTries = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => play.beginListening();
     P().prefs.speak ? speak(spokenQuestion(this.q), go) : go();
@@ -2308,6 +2362,7 @@ const play = {
     $("transcript").textContent = "";
     $("micBtn").disabled = false;
     $("micBtn").classList.remove("listening","err","await-tap");
+    this.noSpeechTries = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => play.beginListening();
     P().prefs.speak ? speak(spokenQuestion(this.q), go) : go();
@@ -2349,6 +2404,7 @@ const play = {
     $("transcript").textContent = "";
     $("micBtn").disabled = false;
     $("micBtn").classList.remove("listening","err","await-tap");
+    this.noSpeechTries = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => {
       if(!play.awaiting || play.mode !== "test") return;
@@ -2374,9 +2430,9 @@ const play = {
   /* Hands-free is not happening on this device. Say so once, then ask for a tap
      before every question — the student can still answer by voice, and the
      keypad is where it always was. */
-  needTap(){
+  needTap(latch){
     $("micBtn").classList.remove("listening");
-    if(!voiceTapOnly){
+    if(latch && !voiceTapOnly){
       voiceTapOnly = true;
       setVoiceChip("ready", "Tap the microphone for each answer");
     }
@@ -2384,13 +2440,39 @@ const play = {
     $("micBtn").classList.add("await-tap");
     $("transcript").innerHTML = "<b>Tap the microphone</b> and say your answer.";
   },
+  /* The microphone has not opened yet and we have never seen it open. Almost
+     always the browser's permission prompt, waiting to be noticed. */
+  waitingForMic(){
+    if(!this.awaiting) return;
+    $("micBtn").classList.add("await-tap");
+    $("transcript").innerHTML = "Click <b>Allow</b> if your browser is asking for the microphone — or tap 🎙️ and say your answer.";
+  },
+  /* Chrome will not call a result final until it has heard a stretch of silence,
+     which to a child feels like being ignored. So once an answer has parsed as a
+     number and nothing has changed for a beat, take it. */
+  maybeEarly(text){
+    clearTimeout(this.earlyT);
+    if(!this.awaiting || !this.q) return;
+    const j = judgeSpeech([text], this.q.answer);
+    if(j.value === null) return;
+    this.earlyT = setTimeout(() => {
+      if(!play.awaiting) return;
+      stopListening();
+      play.submit(j.value, text, "voice");
+    }, 700);
+  },
   listen(gesture){
     if(!this.awaiting) return;
+    primeAudio();
     $("micBtn").classList.remove("await-tap");
     $("micBtn").classList.add("listening");
     const target = this.q.answer;
     const ok = startListening({
-      onInterim: t => { $("transcript").textContent = `“${t}”`; },
+      onLive: () => {
+        if(play.awaiting && !$("transcript").textContent.trim())
+          $("transcript").textContent = "Listening — say your answer.";
+      },
+      onInterim: t => { $("transcript").textContent = `“${t}”`; play.maybeEarly(t); },
       onResult: alts => {
         silentRounds = 0;
         const j = judgeSpeech(alts, target);
@@ -2401,8 +2483,21 @@ const play = {
         }
         play.submit(j.value, j.said, "voice");
       },
-      onError: err => { if(err !== "no-speech") silentRounds = 0; play.micError(err); },
-      onDead: () => play.needTap(),
+      onError: err => {
+        if(err !== "no-speech") silentRounds = 0;
+        /* Chrome gives up on silence after a few seconds. The student has not
+           gone anywhere — they are still reading the question — so pick the
+           microphone back up instead of making them ask for it. */
+        if(err === "no-speech" && play.awaiting && P().prefs.autoListen && !voiceTapOnly && play.noSpeechTries < 3){
+          play.noSpeechTries++;
+          $("transcript").textContent = "Still listening — say your answer.";
+          play.listen(false);
+          return;
+        }
+        play.micError(err);
+      },
+      onDead: latch => play.needTap(latch),
+      onWaiting: () => play.waitingForMic(),
       onEnd: () => {
         $("micBtn").classList.remove("listening");
         if(voice.sawAudio && voice.gotResult === false && voice.gotError === false){
@@ -2442,6 +2537,7 @@ const play = {
   submit(value, said, source){
     if(!this.awaiting) return;
     this.awaiting = false;
+    clearTimeout(this.earlyT);
     stopTimer(); stopListening();
     $("micBtn").disabled = true;
     $("transcript").innerHTML = source === "voice" ? `Heard: <b>“${esc(said)}”</b>` : `You typed <b>${esc(said)}</b>`;
@@ -2789,6 +2885,7 @@ function renderAll(){
 }
 function enterStudent(){
   const s = me();
+  primeAudio();                       // still inside the tap that got us here
   $("authView").classList.add("hide");
   $("teacherView").classList.add("hide");
   $("studentView").classList.remove("hide");
@@ -3387,7 +3484,8 @@ window.MMM = {
   Store, LocalAdapter, ServerAdapter, migrate, blankProgress, isIOS, isIOSSafari,
   testLock, formatWait, browserVoiceVerdict, curfewState, curfewNow, zonedMinutes, sydneyMinutes,
   sydneyOffsetHours, hourLabel, checkCurfew, curfewAppliesTo, pinExpired, pinDaysLeft, pinAgeDays, applyNewPin, pinReused, validName, studentNameTaken, teacherNameTaken, levelOfTable,
-  startListening, stopListening, voice, tapOnly: () => voiceTapOnly, ENGINE_GAP,
+  startListening, stopListening, voice, tapOnly: () => voiceTapOnly, ENGINE_GAP, primeAudio,
+  micGranted: () => micGranted,
   session: () => session, db: () => Store.db, play, timer
 };
 window.TTQ = window.MMM;                      // old name, kept so existing bookmarks keep working
