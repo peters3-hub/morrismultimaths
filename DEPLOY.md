@@ -188,6 +188,8 @@ Open your domain on a phone and on a laptop, in **Chrome or Safari**:
 - [ ] The question is then read aloud, "Listening" appears, and you can say the
       answer without pressing anything at all
 - [ ] The question after it does the same, with no second prompt
+- [ ] Start a mastery test and go all the way to question 30 by voice — it
+      should not need the keypad or a tap anywhere along the way
 - [ ] Close the tab, reopen the site — it goes straight back to practice
 
 If the microphone does nothing, check you are not in Edge or Firefox. Neither
@@ -228,40 +230,45 @@ available — on an iPad that is otherwise perfectly capable. If your iPads are
 managed by IT, ask for **Settings → Siri & Search** to be left on, or for
 Siri to be allowed in the device profile.
 
-The app now says this itself: an iPad with no speech recognition is told to
-turn Siri on, and an iPad running Chrome is told to open the page in Safari.
-Neither is sent chasing a browser that cannot help.
+The app says this itself: an iPad with no speech recognition is told to turn
+Siri on, and an iPad running Chrome is told to open the page in Safari. Neither
+is sent chasing a browser that cannot help.
 
 Still worth borrowing one iPad and trying it before you buy a set.
 
-### iPhones and iPads: answer after answer
+### Answer after answer, all the way through
 
-Apple hands the microphone back slowly. If the next question starts listening
-the instant the last answer finished — or the instant the spoken question
-finished — iOS opens a session that never hears anything and never reports a
-problem. That looks exactly like one answer working and every answer after it
-being ignored.
+Three separate browser faults used to interrupt a run of questions, and all
+three are handled now. There is nothing to configure.
 
-The app now waits for the audio to clear before listening again, and if the
-device still refuses to listen hands-free, it stops pretending: the microphone
-button pulses and the student taps it once per question. On an iPhone or iPad
-that is the normal way in, because a tap is something iOS always honours.
+- **Apple hands the microphone back slowly.** Listening again the instant the
+  last answer finished gave a session that never heard anything — one answer
+  working and every answer after it ignored. The app waits for the audio to
+  clear first, and if an Apple device still refuses to listen hands-free, the
+  microphone button pulses and the student taps once per question.
+- **Speech engines drop sessions.** They give up on silence, they lose the
+  network, they return a session that heard sound and understood none. Over
+  thirty questions that happens repeatedly, and it used to end voice for the
+  rest of the test. The microphone is now picked straight back up, in mixed
+  practice, one-table practice and the mastery test alike.
+- **Both browsers swallow the first thing they are asked to say.** That is why
+  the first question was silent while every question after it was read out.
+  It is now said again if it goes missing.
 
-Nothing to configure, and nothing changes on Chrome or Android.
+---
 
 Three more things that decide whether the microphone works:
 
 1. **HTTPS.** No padlock, no microphone. This is why Part 4 matters.
-2. **Permission.** Each device asks once. The student taps **Allow**. If they
-   tap Block by accident, it is reset from the icon at the left of the address
-   bar.
+2. **Permission.** Each device asks once, as the student enters the app. They
+   click **Allow**. If they click Block by accident, it is reset from the icon
+   at the left of the address bar.
 3. **Internet.** Chrome does the recognition on Google's servers, not on the
    device, so voice needs a connection even though the page is yours. The
    keypad works offline.
 
 **Nothing here breaks the app.** On a browser that cannot listen, the site says
-so plainly and opens the keypad — and there is a watchdog for browsers that
-claim support and then return nothing, which is exactly what Edge does.
+so plainly and opens the keypad.
 
 ## Part 6 — What this version can and cannot do
 
@@ -321,7 +328,7 @@ the first upload**. There is no separate "update" button.
 2. Repository → **Add file** → **Upload files**.
 3. Drag **all** the files in, even the ones that haven't changed. GitHub works
    out which are different.
-4. Type what changed in the commit box — `Phone layout fixes`, say.
+4. Type what changed in the commit box — `Microphone fixes`, say.
 5. **Commit changes**.
 
 Three things people worry about, and shouldn't:
@@ -386,6 +393,14 @@ so you can keep testing.
 **Microphone does nothing.** Wrong browser (use Chrome or Safari), or the site
 is not on HTTPS, or permission was denied — in Chrome, click the icon at the
 left of the address bar to reset it.
+
+**The first question is not read aloud, but the rest are.** The browser
+swallowed the first utterance. The app says it again automatically now; if you
+ever see it, pressing **New question** moves things along.
+
+**Voice stops partway through a test.** The speech engine dropped a session.
+The app picks the microphone back up by itself now, up to four times per
+question, in every mode.
 
 **The site says it's closed.** It closes 8pm–7am Sydney time, deliberately,
 for everyone in the world. A teacher can change the hours under Policy & data

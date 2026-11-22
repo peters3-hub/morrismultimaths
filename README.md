@@ -62,9 +62,8 @@ Stop the server with `Ctrl+C`. Progress is saved continuously to `data.json`.
 ## The overnight curfew
 
 The site closes to students between **8:00 pm and 7:00 am**, and this is on by
-default. Everything is adjustable under **Policy & data**: the hours, the time
-zone, whether teachers are exempt, and whether a test already running is allowed
-to finish.
+default. Everything is adjustable under **Policy & data**: the hours, whether
+teachers are exempt, and whether a test already running is allowed to finish.
 
 Practice stops dead at closing time. **A mastery test already running gets five
 more minutes** — enough to finish — and if the clock beats them, the test ends
@@ -92,11 +91,6 @@ fails open is not a curfew.
 What a student sees after 8pm is a "closed for the night" screen telling them
 when it opens again and that their streak and medals are safe. Teachers can still
 sign in — there's a button on that screen for it.
-
-**A test already running at 8pm is allowed to finish** (about four more minutes
-at most) so the curfew never burns a child's one daily attempt. The moment they
-see their result, the site closes. Turn that off in Policy & data if you'd rather
-it stopped dead.
 
 ---
 
@@ -150,19 +144,26 @@ not actually deliver.
 | **Chrome** (desktop) | ✅ Works | The reference implementation. Best choice. |
 | **Chrome** (Android) | ✅ Works | |
 | **Safari** (macOS 14.1+) | ✅ Works | |
-| **Safari** (iOS/iPadOS 14.5+) | ✅ Works | **Siri must be enabled** in Settings — Apple's recognition is Siri's engine, and managed school iPads often have it off. Repeat answers need a pause between them; see below. |
+| **Safari** (iOS/iPadOS 14.5+) | ✅ Works | **Siri must be enabled** in Settings — Apple's recognition is Siri's engine, and managed school iPads often have it off. |
 | **Samsung Internet** | ✅ Works | |
 | **Edge** | ❌ **Do not use** | Exposes `webkitSpeechRecognition`, starts listening, and never returns a result. No error is thrown, so it just appears frozen. |
 | **Firefox** | ❌ No support | Never shipped; disabled by default since version 22. |
 | **Opera** | ❌ No support | |
 
 The app detects all of these. Edge, Firefox and Opera get a banner naming the
-problem and the keypad opens automatically — and there is a watchdog that catches
-any *other* browser that starts listening and silently returns nothing.
+problem and the keypad opens automatically.
 
 **Recommendation: standardise the class on Chrome, or Safari on iPads.**
 
-### Getting the microphone open, hands free
+---
+
+## The microphone
+
+Most of the work in this app is not the maths. It is getting a browser's speech
+engine to behave the same way twice, and none of what follows is theoretical —
+every item is something that happened on a real device.
+
+### The order of the first question
 
 A student should never have to press anything to answer. The first question
 follows a fixed order, and it is the order a person would use:
@@ -173,14 +174,12 @@ follows a fixed order, and it is the order a person would use:
 3. The question is read aloud.
 4. The microphone opens and listens for the answer.
 
-Step 2 is the one that was missing. Reading the question over the top of the
-browser's own permission prompt means the student misses the question and then
-answers into a microphone that is not open yet, and Chrome reports nothing at
-all while its prompt is up — no audio, no error. So the app asks for the
-microphone *in the tap that opens it*, holds the question until that is settled,
-and will not tear down a recognition session that has never had the microphone
-open. The same tap unlocks speech output, which Chrome refuses until the page
-has been interacted with. Identical on Safari and Chrome.
+Reading the question over the top of the browser's permission prompt means the
+student misses the question and then answers into a microphone that is not open
+yet, and Chrome reports nothing at all while its prompt is up — no audio, no
+error. So the app asks for the microphone *in the tap that opens it*, holds the
+question until that is settled, and will not tear down a recognition session
+that has never had the microphone open. Identical on Safari and Chrome.
 
 If the microphone is **refused**, the question is still read, the clock still
 runs in a test, and the keypad opens with a line saying why. If there simply
@@ -188,44 +187,68 @@ runs in a test, and the keypad opens with a line saying why. If there simply
 treated as a different thing from a refusal, and recognition is still given its
 chance to work.
 
+### The swallowed first utterance
+
+Both engines drop the first utterance of a page, and **cancelling an idle speech
+queue is a known way to wedge Chrome's synthesiser**. Between them, the first
+question was never read aloud while every question after it was fine — which is
+why touching "New question" appeared to fix it.
+
+So the queue is only cleared when there is something in it, and an utterance
+that is swallowed anyway — nothing speaking, nothing pending — is said once
+more before the app gives up on it. A wedged voice can hold a question for a few
+seconds at most, never the twenty it used to, so a stuck synthesiser cannot hold
+a test clock hostage.
+
+### Picking the microphone back up
+
+A speech engine drops sessions. It gives up on silence with `no-speech`, it
+loses the network, it hands back a session that heard sound and understood none.
+Over thirty questions that happens repeatedly, and it used to end voice for the
+rest of the run — partly by exhausting a retry budget, and partly by tripping
+the "this browser cannot do speech recognition" warning, which a child thinking
+or mumbling looks exactly like.
+
+There is now **one recovery path, shared by mixed practice, one-table practice
+and the mastery test**: if the microphone stops while the student still owes an
+answer, it is picked straight back up, quietly, up to four times per question,
+and the budget resets with every question. A browser that has already understood
+one answer is never written off, and the warning clears if an answer arrives
+after it.
+
 Two more browser habits that made voice feel broken:
+
 - **Chrome waits for silence before calling an answer final.** To a child that
   is being ignored. Once a spoken answer parses as a number and nothing changes
   for 700ms, the app takes it.
-- **Chrome gives up after a few seconds of quiet** with a `no-speech` error. The
-  student has not gone anywhere — they are still reading the question — so the
-  microphone is picked straight back up, up to three times, rather than waiting
-  to be asked.
+- The app says *"Listening — say your answer"* the moment the microphone is
+  actually open, because anything said before that point is not recorded, and an
+  answer that has to be repeated feels like a broken app.
 
-The app also says *"Listening — say your answer"* the moment the microphone is
-actually open, because anything said before that point is not recorded, and an
-answer that has to be repeated feels like a broken app.
-
-### Answering question after question on an iPhone or iPad
+### iPhones and iPads
 
 Apple releases the microphone lazily. Start a new recognition the instant the
 previous one ends — or the instant the spoken question ends — and iOS hands back
-a session that never opens the microphone and never reports a thing: no result,
-no error, no end event. The symptom is unmistakable once you have seen it: the
-first answer is heard, and every answer after it is ignored.
+a session that never opens the microphone and never reports a thing. The first
+answer is heard and every answer after it is ignored.
 
-So the app serialises access to the engine. Nothing starts listening until the
-audio session has had time to unwind (450ms on Apple devices, 80ms elsewhere),
-a session that fails to open the microphone is retried once with a longer gap,
-and if that fails too the student is asked to tap the microphone for each
-question — a tap is user activation, which iOS always honours. The status chip
-says so, the button pulses, and nobody is told their browser is broken, because
-it isn't.
+So access to the engine is serialised: nothing starts listening until the audio
+session has had time to unwind (450ms on Apple devices, 80ms elsewhere), a
+session that fails to open the microphone is retried with a longer gap, and if
+that fails too the student is asked to tap the microphone for each question — a
+tap is user activation, which iOS always honours. That last fallback latches
+only on Apple devices; on a laptop a dead session is a hiccup, not a rule.
 
-`sequence.mjs` pins the order down: it stubs the microphone prompt, the voice
-and the recogniser, records everything the app asks them to do in one list, and
-requires that list to read `ask-mic, allow, read-question, listen` — on a Safari
-user agent and a Chrome one. `voicerepeat.mjs` holds the rest in place. It runs the real app against six
-fake engines — one that behaves, one that hangs behind a permission prompt, one
-that never finalises what it heard, one that gives up on silence, one that needs
-400ms between sessions, and one that will only start from inside a tap — and
-requires an answer with nothing pressed from the first four, three answers in a
-row from the fifth, and an honest tap prompt from the last.
+Separately, Apple's recognition **is** Siri's engine, so Siri has to be enabled
+in Settings for the microphone to exist at all. Managed school iPads routinely
+have it off. The app says so rather than shrugging.
+
+### Tests
+
+| Suite | What it holds down |
+|---|---|
+| `sequence.mjs` | The order. Stubs the prompt, the voice and the recogniser, records everything the app asks them to do in one list, and requires it to read `ask-mic, allow, read-question, listen` — under a Safari user agent and a Chrome one. Also the swallowed utterance, the refused microphone and the missing microphone. |
+| `longrun.mjs` | Endurance. Runs a full thirty-question mastery test, and a stretch of each practice mode, against an engine rigged to fail three different ways on a schedule. Every question must still be answered by voice and the browser must never be written off. |
 
 Two more things worth knowing:
 
@@ -320,6 +343,13 @@ and **Class results (CSV)** exports a spreadsheet of the current dashboard.
 `ca.crt`. Click Advanced → Proceed to test in the meantime.
 
 **Microphone does nothing, no error.** Almost certainly Edge. Switch to Chrome.
+
+**The first question is not read aloud.** Fixed — but if it ever returns, it is
+the browser swallowing the first utterance of the page. Pressing "New question"
+is the workaround.
+
+**Voice stops partway through a test.** Also fixed. The app now picks the
+microphone back up after a dropped session rather than giving up, in every mode.
 
 **The site says it's closed when it shouldn't be.** It runs on Sydney time, which
 is the point — check the closing hours under Policy & data. The server prints its

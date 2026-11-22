@@ -1,0 +1,9 @@
+dist/
+preview.html
+*.zip
+data.json
+certs/
+*.log
+raw.html
+node_modules/
+*.bundle

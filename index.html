@@ -1554,6 +1554,7 @@ const isIOSSafari = isIOS && !/\b(CriOS|FxiOS|EdgiOS|OPiOS|Chrome)\b/.test(UA);
 const SIRI_HINT = "On an iPad or iPhone, open Settings \u2192 Siri & Search and turn Siri on — the microphone uses Siri's speech engine.";
 let silentRounds = 0;                        // listen attempts that returned nothing at all
 let voiceDeclaredBroken = false;
+let everHeard = false;                       // has this browser ever returned an answer?
 function browserVoiceVerdict(){
   if(!SR && isIOS && !isIOSSafari)
     return { ok:false, msg:"On an iPad or iPhone, voice only works in Safari. Open this page in Safari, or use the keypad here." };
@@ -1565,8 +1566,19 @@ function browserVoiceVerdict(){
   if(!isSecure)return { ok:false, msg:"Voice needs a secure address (https:// or localhost). The keypad works here." };
   return { ok:true, msg:langLabel() + " voice recognition ready" };
 }
+/* And if an answer does come through later, stop telling them it is broken. */
+function clearVoiceBroken(){
+  if(!voiceDeclaredBroken) return;
+  voiceDeclaredBroken = false; silentRounds = 0;
+  const b = $("browserBanner");
+  if(b) b.classList.add("hide");
+  setVoiceChip("ready", langLabel() + " voice recognition ready");
+}
 function markVoiceBroken(msg){
-  if(voiceDeclaredBroken) return;
+  /* A browser that has already understood an answer is not a browser that cannot
+     do speech recognition. Mid-test silence — a child thinking, or mumbling — was
+     reaching this and shutting voice down for the rest of the test. */
+  if(everHeard || voiceDeclaredBroken) return;
   voiceDeclaredBroken = true;
   setVoiceChip("error", msg);
   const b = $("browserBanner");
@@ -1606,9 +1618,10 @@ function primeAudio(){
   primed = true;
   try {
     if("speechSynthesis" in window){
+      speechSynthesis.getVoices();                  // Chrome loads the list lazily
       const u = new SpeechSynthesisUtterance(" ");
       u.volume = 0;
-      speechSynthesis.speak(u);
+      speechSynthesis.speak(u);                     // unlocks the voice; never cancelled
     }
   } catch(e){}
   if(!(SR && isSecure && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
@@ -1812,7 +1825,7 @@ function speak(text, done){
      So: wait for onend, and keep a watchdog that only gives up once the engine
      reports it is no longer speaking. A device with no voices never starts
      speaking at all, and is released after a short grace period. */
-  let fired = false, sawSpeaking = false;
+  let fired = false, sawSpeaking = false, retried = false;
   const startedAt = Date.now();
   const finish = () => {
     if(fired) return;
@@ -1827,22 +1840,46 @@ function speak(text, done){
     try { return !!(window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)); }
     catch(e){ return false; }
   };
+  const queueEmpty = () => {
+    try { return !(window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)); }
+    catch(e){ return true; }
+  };
   const poll = setInterval(() => {
     if(busy()){ sawSpeaking = true; return; }
-    // Not speaking. Either it finished without firing onend, or it never began.
-    if(sawSpeaking || Date.now() - startedAt > 1200) finish();
+    const waited = Date.now() - startedAt;
+    /* Nothing is speaking and nothing is queued, so this utterance was swallowed
+       rather than merely slow — both browsers do this to the first utterance of
+       a page. Say it once more before giving up on it. An utterance that is only
+       slow leaves something pending, so this cannot double up. */
+    if(!sawSpeaking && !retried && waited > 900 && queueEmpty() && say()){ retried = true; return; }
+    // Either it finished without firing onend, or it never began at all.
+    if(sawSpeaking || waited > (retried ? 2400 : 1200)) finish();
   }, 120);
-  const hardStop = setTimeout(finish, 20000);   // an engine wedged mid-utterance
-  try{
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = cfg().lang || "en-AU";
-    if(ttsVoice) u.voice = ttsVoice;
-    u.rate = 0.95;
-    u.onend = finish;
-    u.onerror = finish;
-    speechSynthesis.speak(u);
-  } catch(e){ finish(); }
+  /* A ceiling, not a timer: onend and the speaking flag above decide when the
+     voice has finished. This only exists because Chrome's synthesiser can wedge
+     with speaking stuck true, and a wedged voice must not hold a question — or a
+     test clock — for twenty seconds. Generous enough for the longest thing the
+     app says, at the rate it says it. */
+  const hardStop = setTimeout(finish, Math.min(15000, Math.max(3500, text.length * 180)));
+  function say(){
+    try{
+      /* Cancelling an idle queue is a known way to wedge Chrome's synthesiser,
+         and the utterance it swallows is the first one of the session — which is
+         why the first question was never read out while every question after it
+         was fine. Only clear the queue when there is something in it. */
+      if(speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = cfg().lang || "en-AU";
+      if(ttsVoice) u.voice = ttsVoice;
+      u.rate = 0.95;
+      u.onstart = () => { sawSpeaking = true; };
+      u.onend = finish;
+      u.onerror = finish;
+      speechSynthesis.speak(u);
+      return true;
+    } catch(e){ finish(); return false; }
+  }
+  say();
 }
 const spokenQuestion = q => `What is ${q.left} times ${q.right}?`;
 
@@ -2316,7 +2353,7 @@ const play = {
   mode:"practice", q:null, awaiting:false, test:null,
   sCorrect:0, sTotal:0, run:0, advanceSeq:0,
   singleTable:5, singleOrder:"shuffle", singleQueue:[], singlePass:{}, singlePasses:0,
-  graceUntil:0, noSpeechTries:0, earlyT:null,
+  graceUntil:0, pickUps:0, earlyT:null,
 
   enter(){
     this.mode = "practice"; this.test = null;
@@ -2392,7 +2429,7 @@ const play = {
     $("transcript").textContent = "";
     $("micBtn").disabled = false;
     $("micBtn").classList.remove("listening","err","await-tap");
-    this.noSpeechTries = 0; clearTimeout(this.earlyT);
+    this.pickUps = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => play.beginListening();
     askQuestion(spokenQuestion(this.q), go);
@@ -2408,7 +2445,7 @@ const play = {
     $("transcript").textContent = "";
     $("micBtn").disabled = false;
     $("micBtn").classList.remove("listening","err","await-tap");
-    this.noSpeechTries = 0; clearTimeout(this.earlyT);
+    this.pickUps = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => play.beginListening();
     askQuestion(spokenQuestion(this.q), go);
@@ -2450,7 +2487,7 @@ const play = {
     $("transcript").textContent = "";
     $("micBtn").disabled = false;
     $("micBtn").classList.remove("listening","err","await-tap");
-    this.noSpeechTries = 0; clearTimeout(this.earlyT);
+    this.pickUps = 0; clearTimeout(this.earlyT);
     this.renderStage();
     const go = () => {
       if(!play.awaiting || play.mode !== "test") return;
@@ -2493,6 +2530,20 @@ const play = {
     $("micBtn").classList.add("await-tap");
     $("transcript").innerHTML = "Click <b>Allow</b> if your browser is asking for the microphone — or tap 🎙️ and say your answer.";
   },
+  /* The microphone stopped and the student still owes us an answer. Whatever
+     stopped it — Chrome giving up on silence, a network wobble, the speech
+     service dropping a session halfway through a thirty-question test — the
+     answer is the same: pick it back up, quietly, and say so. This is the only
+     recovery path, so mixed practice, one-table practice and the mastery test
+     all behave identically. */
+  pickBackUp(why){
+    if(!this.awaiting || !P().prefs.autoListen || voiceTapOnly || micDenied) return false;
+    if(this.pickUps >= 4) return false;              // per question, not per session
+    this.pickUps++;
+    $("transcript").textContent = "Still listening — say your answer.";
+    this.listen(false);
+    return true;
+  },
   /* Chrome will not call a result final until it has heard a stretch of silence,
      which to a child feels like being ignored. So once an answer has parsed as a
      number and nothing has changed for a beat, take it. */
@@ -2518,9 +2569,13 @@ const play = {
         if(play.awaiting && !$("transcript").textContent.trim())
           $("transcript").textContent = "Listening — say your answer.";
       },
-      onInterim: t => { $("transcript").textContent = `“${t}”`; play.maybeEarly(t); },
+      onInterim: t => {
+        silentRounds = 0; everHeard = true; clearVoiceBroken();   // it heard: it works
+        $("transcript").textContent = `“${t}”`;
+        play.maybeEarly(t);
+      },
       onResult: alts => {
-        silentRounds = 0;
+        silentRounds = 0; everHeard = true; clearVoiceBroken();
         const j = judgeSpeech(alts, target);
         if(j.value === null){
           $("transcript").innerHTML = `Heard <b>“${esc(j.said)}”</b> — that wasn't a number. Say again or use the keypad.`;
@@ -2531,14 +2586,12 @@ const play = {
       },
       onError: err => {
         if(err !== "no-speech") silentRounds = 0;
-        /* Chrome gives up on silence after a few seconds. The student has not
-           gone anywhere — they are still reading the question — so pick the
-           microphone back up instead of making them ask for it. */
-        if(err === "no-speech" && play.awaiting && P().prefs.autoListen && !voiceTapOnly && play.noSpeechTries < 3){
-          play.noSpeechTries++;
-          $("transcript").textContent = "Still listening — say your answer.";
-          play.listen(false);
-          return;
+        /* None of these is the student's fault and none of them is permanent: a
+           silence while they think, a network wobble, a session the speech
+           service dropped. Pick the microphone back up rather than making them
+           ask for it. */
+        if(!err || ["no-speech","network","aborted"].includes(err)){
+          if(play.pickBackUp(err || "silent")) return;
         }
         play.micError(err);
       },
@@ -2547,9 +2600,11 @@ const play = {
       onEnd: () => {
         $("micBtn").classList.remove("listening");
         if(voice.sawAudio && voice.gotResult === false && voice.gotError === false){
-          // the microphone opened, listened, and returned neither a result nor an
-          // error: the hallmark of a browser that pretends to support recognition
-          if(++silentRounds >= 2){
+          /* The microphone opened, listened, and returned neither a result nor an
+             error. Two of those used to be enough to call the browser broken,
+             which is wrong: it is also what a quiet child looks like. Only a
+             browser that has never once understood an answer gets written off. */
+          if(!play.pickBackUp("silent") && ++silentRounds >= 3){
             markVoiceBroken(isEdge
               ? "Microsoft Edge starts listening but never returns an answer. Use Chrome or Safari, or keep using the keypad."
               : "This browser starts listening but returns nothing. Use Chrome or Safari, or keep using the keypad.");
@@ -3532,11 +3587,11 @@ window.MMM = {
   sydneyOffsetHours, hourLabel, checkCurfew, curfewAppliesTo, pinExpired, pinDaysLeft, pinAgeDays, applyNewPin, pinReused, validName, studentNameTaken, teacherNameTaken, levelOfTable,
   startListening, stopListening, voice, tapOnly: () => voiceTapOnly, ENGINE_GAP, primeAudio,
   micGranted: () => micGranted, micDenied: () => micDenied, micWaiting: () => !!micSettling, askQuestion,
+  voiceBroken: () => voiceDeclaredBroken, everHeard: () => everHeard,
   session: () => session, db: () => Store.db, play, timer
 };
 window.TTQ = window.MMM;                      // old name, kept so existing bookmarks keep working
 </script>
-
 
 </body>
 </html>
