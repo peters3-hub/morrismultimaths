@@ -394,6 +394,17 @@ so you can keep testing.
 is not on HTTPS, or permission was denied — in Chrome, click the icon at the
 left of the address bar to reset it.
 
+**Anything at all wrong with the voice.** Before describing it, open
+**Settings → Voice check** in the app, press **Copy**, and send that. It lists
+every microphone event the browser produced, in order, with the build number —
+which turns guesswork into a straight answer.
+
+**First, though: check the build.** The bottom of the opening screen says
+`build 2026-11-23` or similar. If that is not the build you were sent, the site
+is still serving the old `index.html` and no amount of retesting will show the
+fix. Upload the new one (see *Uploading an update* above), wait a minute or two,
+then hold Shift and reload.
+
 **The first question is not read aloud, but the rest are.** The browser
 swallowed the first utterance. The app says it again automatically now; if you
 ever see it, pressing **New question** moves things along.

@@ -54,7 +54,7 @@ const LOGIN_MAX_TRIES = 8;                // per account per window
 const DEFAULT_CONFIG = {
   testLength: 30,
   requiredStreak: 5,
-  testSeconds: 5,
+  testSeconds: 8,
   testLockHours: 24,
   mixRatio: 0.3,
   testIncludesRevision: true,
@@ -410,8 +410,11 @@ async function handleApi(req, res, parsed){
     const body = await readBody(req);
     if(!validName(body.name)) return fail(res, 400, "Enter a first name — letters, up to 24 characters.");
     if(!validPin(body.pin))   return fail(res, 400, "PINs must be 4–8 digits.");
-    const years = Array.isArray(body.yearLevels) ? body.yearLevels.map(Number).filter(n => !isNaN(n)) : [];
-    if(new Set(years).size !== 3) return fail(res, 400, "Choose three different year levels.");
+    /* One year level is a single class with one teacher, which is how most of
+       these start. Three is the most the roster screens are built for. */
+    const years = [...new Set(Array.isArray(body.yearLevels)
+      ? body.yearLevels.map(Number).filter(n => !isNaN(n) && n >= 0 && n <= 12) : [])];
+    if(!years.length || years.length > 3) return fail(res, 400, "Choose between one and three year levels.");
     db.config.yearLevels = years.sort((a,b) => a-b);
     const salt = makeSalt();
     const t = { id:newId("t"), role:"teacher", name:cleanName(body.name), salt, pinHash:hashPin(body.pin, salt),

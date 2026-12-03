@@ -302,6 +302,10 @@ table.data tbody tr:hover{background:var(--card-2)}
   background:var(--warning-soft);color:var(--warning);margin-bottom:16px}
 .banner code{background:rgba(0,0,0,.09);padding:1px 6px;border-radius:5px}
 footer.foot{text-align:center;color:var(--faint);margin-top:22px;font-size:.8rem}
+.vlog{background:var(--card-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;
+  max-height:260px;overflow:auto;font:.76rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+  white-space:pre-wrap;word-break:break-word;margin:12px 0 14px}
+.vlog b{color:var(--primary-dark)}
 
 @media (max-width:820px){
   .grid2{grid-template-columns:1fr}
@@ -419,15 +423,17 @@ button:focus-visible,.level:focus-visible,.keypad button:focus-visible,.chip-btn
     <!-- first run -->
     <div class="card hide" id="setupCard">
       <h2>Set up this school</h2>
-      <p class="note">Create the administrator account. Administrators manage the ten teacher accounts; teachers manage students in their year levels.</p>
+      <p class="note">Create the administrator account. One teacher and one class is a perfectly good school here —
+        administrators manage up to ten teacher accounts, and teachers manage students in their year levels.</p>
       <div class="field"><label>Your first name<span class="hint">This is the only detail stored about you. Add an initial if another teacher shares it.</span><input type="text" id="suName" placeholder="e.g. Sam T"></label></div>
       <div class="field"><label>PIN<span class="hint">4–8 digits.</span><input type="password" id="suPin" inputmode="numeric" placeholder="••••"></label></div>
       <div class="field"><label>Confirm PIN<input type="password" id="suPin2" inputmode="numeric" placeholder="••••"></label></div>
       <div class="field">
-        <label>Year levels in this school<span class="hint">Three year levels, 40 student accounts each.</span></label>
-        <div class="row"><input type="number" id="suY1" value="3" min="0" max="12" style="width:80px">
-          <input type="number" id="suY2" value="4" min="0" max="12" style="width:80px">
-          <input type="number" id="suY3" value="5" min="0" max="12" style="width:80px"></div>
+        <label>Year levels in this school<span class="hint">One is fine — for a single class, fill the first box and leave the
+          others empty. Up to three, with 40 student accounts in each.</span></label>
+        <div class="row"><input type="number" id="suY1" value="3" min="0" max="12" style="width:84px" placeholder="Year">
+          <input type="number" id="suY2" min="0" max="12" style="width:84px" placeholder="optional">
+          <input type="number" id="suY3" min="0" max="12" style="width:84px" placeholder="optional"></div>
       </div>
       <div class="err" id="suErr"></div>
       <button class="btn primary" id="suGo" style="width:100%">Create administrator account</button>
@@ -604,6 +610,20 @@ button:focus-visible,.level:focus-visible,.keypad button:focus-visible,.chip-btn
       <div class="err" id="setErr"></div>
       <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
       <div class="note" id="policyNote"></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 style="font-size:1.05rem;margin-bottom:6px">Voice check</h2>
+      <div class="note" style="margin-bottom:12px">What this browser has actually done with the microphone.
+        If voice misbehaves, come here, press <b>Copy</b> and send it on — it says far more than a description can.</div>
+      <div id="vcState" class="note"></div>
+      <pre id="vcLog" class="vlog"></pre>
+      <div class="row">
+        <button class="btn" id="vcCopy">Copy</button>
+        <button class="btn small" id="vcRefresh">Refresh</button>
+        <button class="btn small" id="vcClear">Clear</button>
+      </div>
+      <div class="note" id="vcCopied" style="margin-top:8px"></div>
     </div>
   </section>
 </div>
@@ -838,8 +858,27 @@ const MAX_TEACHERS      = 10;
 const MAX_STUDENTS      = 120;
 const MAX_PER_YEAR      = 40;
 const YEAR_SLOTS        = 3;
+/* Printed in the footer and in Voice check, so a bug report says which code
+   was running. Three rounds of microphone fixes were tested against a site that
+   still had the old file on it, and nobody could tell. */
+const BUILD             = "2026-11-23";
 const STORAGE_KEY       = "morris-multi-maths.v3";
 const LEGACY_KEYS       = ["times-table-quest.v3"];   // accounts saved under the old name
+
+/* ---- the voice recorder ----
+   Every microphone and speech event, in order, with a timestamp. Speech engines
+   fail silently and differently on each browser, and a parent reporting "it
+   stopped working" cannot see any of it. This can: Settings → Voice check →
+   Copy, and the whole sequence comes back as text. Nothing here leaves the
+   device unless somebody copies it out, and it holds no personal detail beyond
+   the questions asked. */
+const VLOG_MAX = 400;
+const vlog = [];
+const vlogT0 = Date.now();
+function vl(tag, detail){
+  vlog.push({ at: Date.now() - vlogT0, tag, detail: detail === undefined ? "" : String(detail) });
+  if(vlog.length > VLOG_MAX) vlog.splice(0, vlog.length - VLOG_MAX);
+}
 
 const levelById   = id => LEVELS.find(l => l.id === id) || LEVELS[0];
 const levelIndex  = id => LEVELS.findIndex(l => l.id === id);
@@ -959,7 +998,7 @@ function defaultConfig(){
   return {
     testLength: 30,
     requiredStreak: 5,
-    testSeconds: 5,
+    testSeconds: 8,
     testLockHours: 24,
     mixRatio: 0.3,
     testIncludesRevision: true,
@@ -995,7 +1034,10 @@ function migrate(db){
   db.version  = 3;
   db.config   = Object.assign(defaultConfig(), db.config || {});
   db.config.curfew = Object.assign(defaultConfig().curfew, db.config.curfew || {});
-  if(!Array.isArray(db.config.yearLevels) || db.config.yearLevels.length !== YEAR_SLOTS){
+  /* One year level is a single class, which is how most of these start. Three
+     is the most the roster screens are built for. Anything else is nonsense and
+     gets the default back. */
+  if(!Array.isArray(db.config.yearLevels) || !db.config.yearLevels.length || db.config.yearLevels.length > YEAR_SLOTS){
     db.config.yearLevels = defaultConfig().yearLevels;
   }
   db.teachers = Array.isArray(db.teachers) ? db.teachers : [];
@@ -1575,6 +1617,7 @@ function clearVoiceBroken(){
   setVoiceChip("ready", langLabel() + " voice recognition ready");
 }
 function markVoiceBroken(msg){
+  if(!everHeard && !voiceDeclaredBroken) vl("verdict", "voice declared unusable: " + msg);
   /* A browser that has already understood an answer is not a browser that cannot
      do speech recognition. Mid-test silence — a child thinking, or mumbling — was
      reaching this and shutting voice down for the rest of the test. */
@@ -1618,6 +1661,7 @@ function primeAudio(){
   primed = true;
   try {
     if("speechSynthesis" in window){
+      vl("prime", "unlocking the voice");
       speechSynthesis.getVoices();                  // Chrome loads the list lazily
       const u = new SpeechSynthesisUtterance(" ");
       u.volume = 0;
@@ -1628,13 +1672,15 @@ function primeAudio(){
   let settle;
   /* Nothing is read out until this settles, so it cannot wait forever: a prompt
      nobody answers must not leave a child looking at a silent page. */
+  vl("mic", "asking for permission");
   micSettling = new Promise(res => { settle = res; });
   const done = fn => { if(micSettling){ micSettling = null; fn && fn(); settle(); } };
-  const giveUp = setTimeout(() => done(null), 20000);
+  const giveUp = setTimeout(() => done(() => vl("mic", "no answer after 20s — carrying on")), 20000);
   try {
     navigator.mediaDevices.getUserMedia({ audio:true }).then(st => {
       clearTimeout(giveUp);
       done(() => {
+        vl("mic", "granted");
         st.getTracks().forEach(t => t.stop());        // the permission was the point
         engineBusy(400);                              // let the capture device settle
       });
@@ -1646,6 +1692,7 @@ function primeAudio(){
          guess. */
       const name = (err && (err.name || err.message)) || "";
       const refused = /NotAllowed|Security|PermissionDenied/i.test(name);
+      vl("mic", (refused ? "refused: " : "unavailable: ") + (name || "unknown"));
       done(() => { if(refused) micDenied = true; });
     });
   } catch(e){ clearTimeout(giveUp); done(null); }
@@ -1656,8 +1703,10 @@ function primeAudio(){
    student misses the question and then answers into a microphone that is not
    open yet — which is exactly what it looked like. */
 function askQuestion(text, go){
+  vl("question", (play.mode || "practice") + ": " + text);
   const read = () => { P().prefs.speak ? speak(text, go) : go(); };
-  if(!micSettling) return read();
+  if(!micSettling){ return read(); }
+  vl("question", "held: waiting on the permission prompt");
   setVoiceChip("", "Waiting for microphone permission…");
   const t = $("transcript");
   if(t) t.innerHTML = "Click <b>Allow</b> to answer out loud. The question will be read out once you do.";
@@ -1723,9 +1772,9 @@ function openSession(){
     /* Say when the microphone is actually open. Children answer the moment they
        see the question, and anything said before this point is simply not
        recorded — which feels like being ignored and having to repeat yourself. */
-    if(first) handlers.onLive && handlers.onLive();
+    if(first){ vl("listen", "microphone open"); handlers.onLive && handlers.onLive(); }
   };
-  r.onstart = () => setVoiceChip("listening", "Listening in Australian English…");
+  r.onstart = () => { vl("listen", "session started"); setVoiceChip("listening", "Listening in Australian English…"); };
   r.onaudiostart = alive; r.onsoundstart = alive; r.onspeechstart = alive;
   r.onresult = ev => {
     alive();
@@ -1736,6 +1785,7 @@ function openSession(){
         const alts = [];
         for(let k=0;k<res.length;k++) alts.push(res[k].transcript);
         voice.gotResult = true;
+        vl("heard", alts[0]);
         handlers.onResult && handlers.onResult(alts);
         return;
       }
@@ -1745,21 +1795,24 @@ function openSession(){
   };
   r.onerror = ev => {
     voice.gotError = true; clearTimeout(voice.watchdog); engineBusy();
+    vl("error", ev.error);
     handlers.onError && handlers.onError(ev.error);
   };
   r.onend = () => {
     voice.active = false; engineBusy();
     if(voice.rec === r && !voice.sawAudio && !voice.gotResult && !voice.gotError){
       clearTimeout(voice.watchdog);
-      retryOrTap();                        // ended without the microphone ever opening
+      vl("listen", "ended without the microphone ever opening");
+      retryOrTap();
       return;
     }
+    vl("listen", "session ended" + (voice.gotResult ? " with an answer" : voice.gotError ? " on an error" : " with nothing"));
     if(!voiceDeclaredBroken) setVoiceChip("ready", langLabel() + " voice recognition ready");
     handlers.onEnd && handlers.onEnd();
   };
   voice.rec = r;
   try { r.start(); voice.active = true; }
-  catch(e){ voice.active = false; engineBusy(600); retryOrTap(); return; }
+  catch(e){ vl("error", "start() refused: " + (e && e.name)); voice.active = false; engineBusy(600); retryOrTap(); return; }
   voice.watchdog = setTimeout(() => {
     if(voice.rec !== r || voice.sawAudio || voice.gotResult || voice.gotError) return;
     if(!micGranted){
@@ -1767,9 +1820,11 @@ function openSession(){
          happening is the browser's own permission prompt — not a dead engine.
          Leave the session running: it starts working the moment Allow is
          clicked. Just tell the student what to look for. */
+      vl("listen", "nothing after " + WAIT_MS + "ms, and this microphone has never opened");
       handlers.onWaiting && handlers.onWaiting();
       return;
     }
+    vl("listen", "dead session — no audio in " + DEAD_MS + "ms");
     detach(r); try { r.abort(); } catch(e){}
     voice.active = false; engineBusy(700);
     retryOrTap();
@@ -1780,10 +1835,12 @@ function openSession(){
 function retryOrTap(){
   const h = voice.target;
   if(h && voice.attempt < (isIOS ? 2 : 3)){
+    vl("listen", "retrying, attempt " + (voice.attempt + 1));
     engineBusy(isIOS ? 900 : 400);                  // longer gap each time
     queueSession();
     return;
   }
+  vl("listen", "giving up on this session");
   voice.rec = null; voice.target = null; voice.active = false;
   if(!voiceDeclaredBroken) setVoiceChip("ready", langLabel() + " voice recognition ready");
   /* Only Apple devices get told to tap from here on. On a laptop a dead session
@@ -1851,7 +1908,10 @@ function speak(text, done){
        rather than merely slow — both browsers do this to the first utterance of
        a page. Say it once more before giving up on it. An utterance that is only
        slow leaves something pending, so this cannot double up. */
-    if(!sawSpeaking && !retried && waited > 900 && queueEmpty() && say()){ retried = true; return; }
+    if(!sawSpeaking && !retried && waited > 900 && queueEmpty()){
+      vl("say", "swallowed by the browser — saying it again");
+      retried = true; say(); return;
+    }
     // Either it finished without firing onend, or it never began at all.
     if(sawSpeaking || waited > (retried ? 2400 : 1200)) finish();
   }, 120);
@@ -1860,7 +1920,8 @@ function speak(text, done){
      with speaking stuck true, and a wedged voice must not hold a question — or a
      test clock — for twenty seconds. Generous enough for the longest thing the
      app says, at the rate it says it. */
-  const hardStop = setTimeout(finish, Math.min(15000, Math.max(3500, text.length * 180)));
+  const hardStop = setTimeout(() => { vl("say", "ceiling reached — the voice never finished"); finish(); },
+                              Math.min(15000, Math.max(3500, text.length * 180)));
   function say(){
     try{
       /* Cancelling an idle queue is a known way to wedge Chrome's synthesiser,
@@ -1872,9 +1933,10 @@ function speak(text, done){
       u.lang = cfg().lang || "en-AU";
       if(ttsVoice) u.voice = ttsVoice;
       u.rate = 0.95;
-      u.onstart = () => { sawSpeaking = true; };
+      u.onstart = () => { sawSpeaking = true; vl("say", "started"); };
       u.onend = finish;
       u.onerror = finish;
+      vl("say", (retried ? "re-queued: " : "queued: ") + text);
       speechSynthesis.speak(u);
       return true;
     } catch(e){ finish(); return false; }
@@ -1901,6 +1963,47 @@ function modal(html, actions){
     row.appendChild(b);
   });
   box.appendChild(row); bg.appendChild(box); host.appendChild(bg);
+}
+/* Four digits, avoiding the handful a child would guess first. */
+function freshPin(){
+  const silly = new Set(["0000","1111","2222","3333","4444","5555","6666","7777","8888","9999","1234","4321","1230","2580"]);
+  for(let i = 0; i < 60; i++){
+    const n = String(Math.floor(Math.random() * 10000)).padStart(4, "0");
+    if(!silly.has(n)) return n;
+  }
+  return "8317";
+}
+/* The teacher has to hand these out, so they have to be readable and takeable
+   away from the screen. One slip per child, in the order they were pasted. */
+function showPinList(added, failed, year){
+  const rows = added.map(a => `<tr><td>${esc(a.name)}</td><td style="font-variant-numeric:tabular-nums;font-weight:800">${esc(a.pin)}</td></tr>`).join("");
+  const asText = `Morris Multi Maths — Year ${year} sign-in PINs\n\n` +
+                 added.map(a => `${a.name}\t${a.pin}`).join("\n");
+  modal(`<h2>Added ${added.length} student${added.length === 1 ? "" : "s"}</h2>
+    <p class="note">Each child has their own PIN. <strong>Write this list down or print it now</strong> —
+      PINs are hashed the moment they are saved, so this is the only time they can be shown.
+      You can reset any of them later from the Students tab.</p>
+    ${failed.length ? `<div class="note" style="margin-bottom:10px"><strong>Not added:</strong><br>${failed.map(esc).join("<br>")}</div>` : ""}
+    <div class="tbl-wrap" style="max-height:320px;overflow:auto">
+      <table class="data"><thead><tr><th>Name</th><th>PIN</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    [ { label:"Copy the list", cls:"primary", fn: async () => {
+          try { await navigator.clipboard.writeText(asText); }
+          catch(e){ modal(`<h2>Copy these</h2><textarea style="width:100%;height:300px;font:13px ui-monospace,monospace">${esc(asText)}</textarea>`); }
+        } },
+      { label:"Print", fn: () => {
+          const w = window.open("", "_blank");
+          /* A blocked pop-up must not leave the teacher with nothing: the list
+             cannot be shown again. */
+          if(!w){ modal(`<h2>Copy these</h2><p class="note">The browser blocked the print window.</p>
+            <textarea style="width:100%;height:300px;font:13px ui-monospace,monospace">${esc(asText)}</textarea>`); return; }
+          w.document.write(`<title>Year ${year} PINs</title>
+            <style>body{font:14px system-ui;padding:24px}table{border-collapse:collapse}
+            td,th{border:1px solid #bbb;padding:6px 14px;text-align:left}</style>
+            <h1>Morris Multi Maths — Year ${year}</h1>
+            <table><thead><tr><th>Name</th><th>PIN</th></tr></thead><tbody>${rows}</tbody></table>`);
+          w.document.close(); w.focus(); w.print();
+        } },
+      { label:"Done" } ]);
 }
 function renderStoreNote(){
   const n = $("storeNote");
@@ -2498,6 +2601,7 @@ const play = {
   },
   timeout(){
     if(!this.awaiting) return;
+    vl("answer", "ran out of time");
     this.awaiting = false;
     stopListening();
     $("micBtn").disabled = true;
@@ -2515,6 +2619,7 @@ const play = {
      keypad is where it always was. */
   needTap(latch){
     $("micBtn").classList.remove("listening");
+    vl("tap", latch ? "asking for a tap from now on" : "asking for a tap on this question");
     if(latch && !voiceTapOnly){
       voiceTapOnly = true;
       setVoiceChip("ready", "Tap the microphone for each answer");
@@ -2538,8 +2643,9 @@ const play = {
      all behave identically. */
   pickBackUp(why){
     if(!this.awaiting || !P().prefs.autoListen || voiceTapOnly || micDenied) return false;
-    if(this.pickUps >= 4) return false;              // per question, not per session
+    if(this.pickUps >= 4){ vl("recover", "four tries on this question is enough"); return false; }
     this.pickUps++;
+    vl("recover", why + " — picking the microphone back up (" + this.pickUps + " of 4)");
     $("transcript").textContent = "Still listening — say your answer.";
     this.listen(false);
     return true;
@@ -2638,6 +2744,7 @@ const play = {
   submit(value, said, source){
     if(!this.awaiting) return;
     this.awaiting = false;
+    vl("answer", source + ": " + said + (value === this.q.answer ? " ✓" : " ✗"));
     clearTimeout(this.earlyT);
     stopTimer(); stopListening();
     $("micBtn").disabled = true;
@@ -2978,6 +3085,43 @@ function renderSettingsScreen(){
                  return (d === null || d === undefined) ? "." : ` — ${d} day${d===1?"":"s"} to go.`; })()
       : "");
 }
+/* One block of text that answers "what did the browser do?". */
+function voiceReport(){
+  const lines = [];
+  lines.push("Morris Multi Maths — voice check");
+  lines.push("build        " + BUILD);
+  lines.push("when         " + new Date().toISOString());
+  lines.push("page         " + location.href.split("?")[0]);
+  lines.push("browser      " + UA);
+  lines.push("device       " + (isIOS ? (isIOSSafari ? "iOS/iPadOS Safari" : "iOS, not Safari") : "not an Apple handheld")
+                             + (isEdge ? ", Edge" : "") + (isFirefox ? ", Firefox" : "") + (isOpera ? ", Opera" : ""));
+  lines.push("secure page  " + (isSecure ? "yes" : "NO — the microphone is blocked without https"));
+  lines.push("recognition  " + (SR ? "available" : "NOT AVAILABLE in this browser"));
+  lines.push("permission   " + (micDenied ? "refused" : micGranted ? "granted and the microphone has opened"
+                                 : micSettling ? "still being asked for" : "asked for, not yet confirmed"));
+  lines.push("has heard    " + (everHeard ? "yes — this browser has understood an answer" : "not yet"));
+  lines.push("tap needed   " + (voiceTapOnly ? "yes" : "no"));
+  lines.push("written off  " + (voiceDeclaredBroken ? "yes" : "no"));
+  lines.push("mode         " + play.mode + (play.mode === "test" && play.test ? " (question " + (play.test.i+1) + ")" : ""));
+  lines.push("answered     " + play.sTotal + " this session");
+  lines.push("language     " + (cfg().lang || "en-AU"));
+  lines.push("");
+  lines.push("events (seconds since the page opened)");
+  if(!vlog.length) lines.push("  nothing recorded yet");
+  for(const e of vlog) lines.push("  " + (e.at/1000).toFixed(2).padStart(8) + "  " + e.tag.padEnd(9) + " " + e.detail);
+  return lines.join("\n");
+}
+function renderVoiceCheck(){
+  if(!$("vcLog")) return;
+  $("vcState").innerHTML =
+    `<b>Build ${esc(BUILD)}</b> · recognition ${SR ? "available" : "<b>not available</b>"} · ` +
+    `page ${isSecure ? "secure" : "<b>not secure</b>"} · microphone ` +
+    (micDenied ? "<b>refused</b>" : micGranted ? "working" : micSettling ? "being asked for" : "not confirmed yet") +
+    ` · ${vlog.length} event${vlog.length === 1 ? "" : "s"} recorded`;
+  const rows = vlog.slice(-80).map(e =>
+    `${(e.at/1000).toFixed(2).padStart(7)}  <b>${esc(e.tag)}</b> ${esc(e.detail)}`);
+  $("vcLog").innerHTML = rows.length ? rows.join("\n") : "Nothing recorded yet. Answer a question and come back.";
+}
 function renderAll(){
   if(session.role !== "student") return;
   renderLevelCards(); applyModeLabels(); renderLevelProgress();
@@ -3005,7 +3149,7 @@ function showStudentScreen(name){
   document.querySelectorAll("[data-stu]").forEach(b => b.classList.toggle("active", b.dataset.stu === name));
   if(name !== "play"){ stopTimer(); stopListening(); if(play.mode === "test") play.abandon(); }
   if(name === "progress") renderProgressScreen();
-  if(name === "settings") renderSettingsScreen();
+  if(name === "settings"){ renderSettingsScreen(); renderVoiceCheck(); }
 }
 
 /* ==================================================================
@@ -3352,8 +3496,13 @@ function classCsv(){
 function wire(){
   /* auth */
   $("suGo").onclick = async () => {
-    const years = [$("suY1"),$("suY2"),$("suY3")].map(i => parseInt(i.value,10));
-    if(years.some(isNaN) || new Set(years).size !== 3){ $("suErr").textContent = "Enter three different year levels."; return; }
+    // blanks mean "not using that one": a single class needs one year level
+    const years = [...new Set([$("suY1"),$("suY2"),$("suY3")]
+      .map(i => parseInt(i.value, 10)).filter(n => !isNaN(n) && n >= 0 && n <= 12))];
+    if(!years.length || years.length > YEAR_SLOTS){
+      $("suErr").textContent = "Enter at least one year level — up to three, all different.";
+      return;
+    }
     if($("suPin").value !== $("suPin2").value){ $("suErr").textContent = "The two PINs don't match."; return; }
     years.sort((a,b)=>a-b);
     try {
@@ -3437,6 +3586,21 @@ function wire(){
     [ { label:"Abandon", cls:"danger", fn:() => play.abandon() }, { label:"Keep going", cls:"primary" } ]);
   $("setSpeak").onchange = e => { P().prefs.speak = e.target.checked; Store.patchStudent(me()); };
   $("setAuto").onchange  = e => { P().prefs.autoListen = e.target.checked; Store.patchStudent(me()); };
+  $("vcRefresh").onclick = () => renderVoiceCheck();
+  $("vcClear").onclick = () => { vlog.length = 0; vl("note", "log cleared by hand"); renderVoiceCheck(); };
+  $("vcCopy").onclick = async () => {
+    const text = voiceReport();
+    const said = m => { $("vcCopied").textContent = m; setTimeout(() => { $("vcCopied").textContent = ""; }, 6000); };
+    try {
+      await navigator.clipboard.writeText(text);
+      said("Copied. Paste it wherever you are reporting the problem.");
+    } catch(e){
+      /* Clipboard access is refused in plenty of places. Showing the text is
+         never refused, and a backup you cannot take is no backup. */
+      modal(`<h2>Voice check</h2><p class="note">Select all of this and copy it.</p>
+        <textarea style="width:100%;height:280px;font:12px ui-monospace,monospace">${esc(text)}</textarea>`);
+    }
+  };
   $("setPinGo").onclick = async () => {
     try { await setPin(me(), $("setPin").value); $("setPin").value = ""; $("setErr").style.color = "var(--success)"; $("setErr").textContent = "PIN updated."; }
     catch(e){ $("setErr").style.color = ""; $("setErr").textContent = e.message; }
@@ -3460,13 +3624,16 @@ function wire(){
     (async () => {
       const added = [], failed = [];
       for(const raw of names.split("\n").map(s=>s.trim()).filter(Boolean)){
-        try { await createStudent({ name:raw, pin:$("nsPin").value || "1234", yearLevel:year }); added.push(raw); }
+        /* A different PIN each. Adding a class in one go used to give all of
+           them the same starting PIN, which means any child can sign in as any
+           other child until somebody changes thirty of them by hand. */
+        const pin = freshPin();
+        try { await createStudent({ name:raw, pin, yearLevel:year }); added.push({ name:raw, pin }); }
         catch(e){ failed.push(`${raw} — ${e.message}`); }
       }
       if(remote()) await refreshFromServer();
       renderStudentsAdmin(); renderClass();
-      modal(`<h2>Added ${added.length} student${added.length===1?"":"s"}</h2>
-        ${failed.length ? `<div class="note"><strong>Not added:</strong><br>${failed.map(esc).join("<br>")}</div>` : `<p class="note">All names were added to Year ${year}.</p>`}`);
+      showPinList(added, failed, year);
     })();
   };
   $("ntGo").onclick = async () => {
@@ -3572,6 +3739,9 @@ document.addEventListener("visibilitychange", () => { if(document.hidden){ stopL
   const foot = $("authFoot");
   if(foot && serverMode) foot.textContent =
     "Signed in against your class server. The only detail stored about anyone is a first name; PINs are hashed.";
+  /* Which code is this? Three rounds of microphone fixes were reported against
+     a site still serving the old file, and nothing on screen could say so. */
+  if(foot) foot.innerHTML += ` <span style="opacity:.75">· build ${esc(BUILD)}</span>`;
 })();
 
 /* Exposed for testing from Node or the console. */
@@ -3581,13 +3751,14 @@ window.MMM = {
   nextQuestion, buildTestSet, readiness, recordTest, recordAnswer,
   factsForLevel, reviseFacts, licenceDays, licenceText,
   createTeacher, createStudent, verifyPin, setPin, hashPin,
-  teacherCanSee, visibleStudents, yearCapacity, schoolCapacity, soloStudent, createSolo,
+  teacherCanSee, visibleStudents, yearCapacity, schoolCapacity, soloStudent, createSolo, freshPin,
   Store, LocalAdapter, ServerAdapter, migrate, blankProgress, isIOS, isIOSSafari,
   testLock, formatWait, browserVoiceVerdict, curfewState, curfewNow, zonedMinutes, sydneyMinutes,
   sydneyOffsetHours, hourLabel, checkCurfew, curfewAppliesTo, pinExpired, pinDaysLeft, pinAgeDays, applyNewPin, pinReused, validName, studentNameTaken, teacherNameTaken, levelOfTable,
   startListening, stopListening, voice, tapOnly: () => voiceTapOnly, ENGINE_GAP, primeAudio,
   micGranted: () => micGranted, micDenied: () => micDenied, micWaiting: () => !!micSettling, askQuestion,
   voiceBroken: () => voiceDeclaredBroken, everHeard: () => everHeard,
+  BUILD, vlog, voiceReport, renderVoiceCheck,
   session: () => session, db: () => Store.db, play, timer
 };
 window.TTQ = window.MMM;                      // old name, kept so existing bookmarks keep working

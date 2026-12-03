@@ -249,6 +249,24 @@ have it off. The app says so rather than shrugging.
 |---|---|
 | `sequence.mjs` | The order. Stubs the prompt, the voice and the recogniser, records everything the app asks them to do in one list, and requires it to read `ask-mic, allow, read-question, listen` — under a Safari user agent and a Chrome one. Also the swallowed utterance, the refused microphone and the missing microphone. |
 | `longrun.mjs` | Endurance. Runs a full thirty-question mastery test, and a stretch of each practice mode, against an engine rigged to fail three different ways on a schedule. Every question must still be answered by voice and the browser must never be written off. |
+| `diag.mjs` | The Voice check panel: that the record is true, complete, ordered, capped, and reachable through the Copy button. |
+| `oneclass.mjs` | One teacher and a class: setup with a single year level, a whole class added in one go with a different PIN each, a child's work reaching the teacher's class list and surviving a reload — in the browser and against the server. |
+
+### Voice check, and knowing which build is running
+
+**Settings → Voice check** shows what this browser has actually done with the
+microphone: every permission request, utterance, listening session, error,
+recovery and answer, timestamped from when the page opened. **Copy** puts the
+whole thing on the clipboard as text, with the build, the browser, whether the
+page is secure, whether recognition exists and whether a word has ever been
+understood. If voice misbehaves, that report is worth more than any
+description of the symptoms.
+
+The build date also sits in the footer of the first screen. That is not
+decoration: three rounds of microphone fixes were reported against a site that
+was still serving the old `index.html`, and nothing on screen could say so.
+**Check the footer before reporting a fault** — if it does not show the build
+you were sent, the fix is not on that site yet.
 
 Two more things worth knowing:
 
@@ -276,7 +294,7 @@ full pass. Untimed, and it counts towards both your practice record and test
 readiness, so a student can grind the ×7s they keep missing and still make
 progress towards the medal.
 
-**Mastery test.** 30 questions, **5 seconds each**, every one must be right.
+**Mastery test.** 30 questions, **8 seconds each**, every one must be right.
 Running out of time counts as wrong. Five perfect tests in a row earns the medal
 and unlocks the next level; one mistake resets the run to zero.
 
@@ -312,13 +330,22 @@ Both numbers are configurable.
 
 ## Accounts
 
-- **10 teacher accounts.** Each has its own first name and PIN, and access to the
-  year levels an administrator gives them. The first account created is the
-  administrator and manages the others.
-- **120 student accounts** — 40 in each of the three year levels.
+- **One to ten teacher accounts.** Each has its own first name and PIN, and
+  access to the year levels an administrator gives them. The first account
+  created is the administrator and manages the others.
+- **One to three year levels, 40 student accounts in each**, up to 120 in all.
+  One teacher with a single class of 35 is a perfectly ordinary setup: fill in
+  one year level at setup and leave the other two boxes empty. The ten and the
+  120 are ceilings, not requirements.
 - Students sign in by tapping their **first name** in their year level and
   entering a **PIN**. First names must be unique within a year level; if you have
   two Avas, call one "Ava B".
+
+**Adding a class.** Students → **Add several…** takes a pasted list of names,
+one per line, and gives **each child a different four-digit PIN**, avoiding the
+ones a child would guess first. The list of name and PIN is shown once, with
+Copy and Print buttons — once saved the PINs are hashed and cannot be shown
+again, though a teacher can reset any of them from the Students tab.
 
 PINs are hashed (scrypt on the server, SHA-256 in standalone mode) and are never
 sent to any browser. That said, treat this as a **classroom convenience, not real
