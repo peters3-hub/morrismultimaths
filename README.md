@@ -57,6 +57,19 @@ Stop the server with `Ctrl+C`. Progress is saved continuously to `data.json`.
 | `node server.js --http` | plain HTTP — **microphones will not work** except on localhost |
 | `node server.js --data /path/class.json` | store accounts somewhere else |
 
+### On a managed host
+
+Set `PORT` (Render, Railway and Fly all do this themselves) and the server
+binds it, serves plain HTTP and leaves HTTPS to the platform in front — so the
+certificate scripts and the whole "ask IT to install `ca.crt`" job are not
+needed there. `DATA_FILE` does the same job as `--data`.
+
+There is nothing to build: no dependencies, no bundler. Where a host demands a
+build command, `echo "nothing to build"` is the honest one. The accounts file
+must sit on a mounted disk, and the server prints a warning at startup if it
+does not — the default path is wiped on the next deploy, taking the school
+with it.
+
 ---
 
 ## The overnight curfew
@@ -250,6 +263,7 @@ have it off. The app says so rather than shrugging.
 | `sequence.mjs` | The order. Stubs the prompt, the voice and the recogniser, records everything the app asks them to do in one list, and requires it to read `ask-mic, allow, read-question, listen` — under a Safari user agent and a Chrome one. Also the swallowed utterance, the refused microphone and the missing microphone. |
 | `longrun.mjs` | Endurance. Runs a full thirty-question mastery test, and a stretch of each practice mode, against an engine rigged to fail three different ways on a schedule. Every question must still be answered by voice and the browser must never be written off. |
 | `diag.mjs` | The Voice check panel: that the record is true, complete, ordered, capped, and reachable through the Copy button. |
+| `hosted.mjs` | Behaving on a managed host: binding the port the platform gives it, writing the accounts to the mounted disk, warning when they are going somewhere that will be wiped, and leaving a laptop's own flags alone. |
 | `oneclass.mjs` | One teacher and a class: setup with a single year level, a whole class added in one go with a different PIN each, a child's work reaching the teacher's class list and surviving a reload — in the browser and against the server. |
 
 ### Voice check, and knowing which build is running

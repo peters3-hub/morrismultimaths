@@ -39,8 +39,13 @@ const argOf = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i+1] ? args[i+1] : fallback;
 };
-const FORCE_HTTP = args.includes("--http");
-const DATA_FILE  = path.resolve(argOf("--data", path.join(__dirname, "data.json")));
+/* A managed host (Render, Railway, Fly) tells the app where to listen and
+   terminates TLS itself, so there it serves plain HTTP on the port it is given
+   and the certificate machinery is neither needed nor wanted. On a staff laptop
+   none of these are set and nothing changes. */
+const HOSTED     = !!process.env.PORT;
+const FORCE_HTTP = args.includes("--http") || HOSTED;
+const DATA_FILE  = path.resolve(argOf("--data", process.env.DATA_FILE || path.join(__dirname, "data.json")));
 const CERT_DIR   = path.resolve(argOf("--certs", path.join(__dirname, "certs")));
 const CLIENT     = path.join(__dirname, "index.html");
 
@@ -710,7 +715,9 @@ function localAddresses(){
 
 function start(){
   loadDb();
-  const port = parseInt(argOf("--port", FORCE_HTTP ? "8080" : "8443"), 10);
+  /* A host's PORT is not a suggestion: bind the wrong one and the deploy fails
+     its health check. An explicit --port still wins, for the classroom laptop. */
+  const port = parseInt(argOf("--port", process.env.PORT || (FORCE_HTTP ? "8080" : "8443")), 10);
   let server, scheme = "http";
 
   const keyPath = path.join(CERT_DIR, "server.key");
@@ -722,7 +729,10 @@ function start(){
     scheme = "https";
   } else {
     server = http.createServer(requestHandler);
-    if(!FORCE_HTTP){
+    if(HOSTED){
+      console.log("\n  Hosted: serving plain HTTP on the port this platform gave us.");
+      console.log("  The platform terminates HTTPS in front, so microphones work.\n");
+    } else if(!FORCE_HTTP){
       console.log("\n  No certificate found in " + CERT_DIR);
       console.log("  Running over plain HTTP. Microphones will NOT work for anyone except");
       console.log("  someone browsing to localhost on this machine. Run ./make-cert.sh first.\n");
@@ -742,6 +752,8 @@ function start(){
     addrs.forEach(a => console.log(`  For the class:      ${scheme}://${a}:${port}`));
     if(!addrs.length) console.log("  (no network address found — is wifi on?)");
     console.log(`\n  Accounts file:      ${DATA_FILE}`);
+    if(HOSTED && !/^\/data\b|^\/var\/data\b/.test(DATA_FILE))
+      console.log("  ⚠ That path is not on a persistent disk — accounts will be lost on the next deploy.");
     console.log(`  Students: ${db.students.length}/${MAX_STUDENTS}   Teachers: ${db.teachers.length}/${MAX_TEACHERS}`);
     const cu = db.config.curfew;
     if(cu.enabled){

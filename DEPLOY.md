@@ -302,8 +302,11 @@ GitHub:
    Railway and Fly.io all do this; check their current free and paid tiers, as
    these change.
 2. Point it at your `morrismultimaths` repository.
-3. Set the start command to `node server.js` and the port to whatever the host
-   provides.
+3. Where it asks for a **build command**, there is nothing to build — no
+   dependencies and no bundler — so give it one that succeeds and does nothing:
+   `echo "nothing to build"`. The **start command** is
+   `node server.js --data /data/data.json`, pointing at a mounted disk. The
+   port looks after itself: the server uses whatever the host gives it.
 4. Move your domain from GitHub Pages to that host — same registrar screen,
    different value.
 

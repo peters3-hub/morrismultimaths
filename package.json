@@ -1,0 +1,15 @@
+{
+  "name": "morris-multi-maths",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Voice-driven times tables practice with medal levels, timed mastery tests and a teacher dashboard.",
+  "license": "UNLICENSED",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18 <25"
+  },
+  "dependencies": {}
+}
